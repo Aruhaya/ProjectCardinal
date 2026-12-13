@@ -23,7 +23,7 @@ BUDGET_DOWNGRADE_PERCENT = 80.0
 SAMPLE_RATE = 16000
 CHANNELS = 1
 VAD_FRAME_MS = 30                   # WebRTC VAD frame duration
-SILENCE_THRESHOLD_MS = 800          # Silence before finalizing utterance
+SILENCE_THRESHOLD_MS = 1500         # Silence before finalizing utterance
 WAKE_WORD_THRESHOLD = 0.5           # Confidence threshold for wake word
 
 # ── WebSocket Message Types ─────────────────────────

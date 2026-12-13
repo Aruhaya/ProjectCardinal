@@ -28,11 +28,38 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  background: #0b0d17;
+  background-color: #0b0d17;
+  color: #e6ecff;
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+html:not(.electron-overlay),
+html:not(.electron-overlay) body,
+html:not(.electron-overlay) #root {
+  background: #0b0d17 !important;
+  background-color: #0b0d17 !important;
+  color: #e6ecff !important;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+html.electron-overlay,
+html.electron-overlay body,
+html.electron-overlay #root {
+  overflow: hidden !important;
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
 }
 
 /* ── Scrollbar ───────────────────────────────────────────── */

@@ -1,5 +1,5 @@
 /* ── Assistant state type ─────────────────────────────── */
-export type AssistantState = "idle" | "listening" | "thinking" | "speaking";
+export type AssistantState = "idle" | "listening" | "thinking" | "speaking" | "live";
 
 /* ── WebSocket message types ─────────────────────────── */
 export interface WSMessage {
@@ -71,14 +71,49 @@ export interface WSError {
   };
 }
 
+export interface DeskBriefingDeadline {
+  title: string;
+  subject?: string;
+  due?: string;
+  category?: string;
+}
+
+export interface DeskBriefingReminder {
+  id?: number;
+  title: string;
+  trigger_at?: string;
+}
+
+export interface DeskBriefing {
+  generated_at: string;
+  headlines: string[];
+  deadlines: DeskBriefingDeadline[];
+  reminders: DeskBriefingReminder[];
+  last_thread?: {
+    session_id?: string;
+    open_threads?: string;
+    topics?: string;
+    summary?: string;
+  } | null;
+  alerts: string[];
+  summary_text: string;
+}
+
 /* ── Chat message model ──────────────────────────────── */
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  source: "local" | "cloud";
+  source: "local" | "cloud" | "live" | "focus" | "proactive";
   timestamp: string;
   isStreaming?: boolean;
+  briefing?: DeskBriefing;
+  toolConfirmation?: ToolConfirmation;
+  toolExecution?: {
+    toolName: string;
+    label: string;
+    success: boolean;
+  };
 }
 
 /* ── Tool confirmation model ─────────────────────────── */
@@ -87,7 +122,7 @@ export interface ToolConfirmation {
   name: string;
   description: string;
   arguments: Record<string, unknown>;
-  status: "pending" | "confirmed" | "denied";
+  status: "pending" | "confirmed" | "denied" | "expired";
 }
 
 /* ── System stats model ──────────────────────────────── */
@@ -104,6 +139,7 @@ export interface SystemStats {
 export interface Budget {
   spent: number;
   limit: number;
+  percent?: number;
   currency: string;
 }
 
@@ -125,3 +161,40 @@ export type OutgoingMessageType =
   | "start_listening"
   | "stop_listening"
   | "cancel";
+
+export interface GhostHandsStatus {
+  active: boolean;
+  hide_overlay?: boolean;
+  aborted?: boolean;
+  step: number;
+  max_steps: number;
+  last_action?: string;
+  goal?: string;
+}
+
+export interface SummonOpenPayload {
+  text: string;
+  source_hwnd: number;
+  source_title: string;
+}
+
+export interface YuiOverlayBridge {
+  isElectron: boolean;
+  setIgnoreMouseEvents: (ignore: boolean) => void;
+  setExpandedBounds?: (expanded: boolean) => void;
+  setGhostOverlayHidden?: (hidden: boolean) => void;
+  onToggleExpand: (callback: () => void) => () => void;
+  onToggleLive?: (callback: () => void) => () => void;
+  onSummonOpen?: (callback: (payload: SummonOpenPayload) => void) => () => void;
+  hideSummonWindow?: () => void;
+  replaceInSourceWindow?: (payload: {
+    source_hwnd: number;
+    replacement_text: string;
+  }) => Promise<unknown>;
+}
+
+declare global {
+  interface Window {
+    yuiOverlay?: YuiOverlayBridge;
+  }
+}

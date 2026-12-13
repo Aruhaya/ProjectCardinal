@@ -1,0 +1,12 @@
+{
+  "name": "project-yui-desktop",
+  "version": "1.5.0",
+  "description": "Transparent floating desktop overlay for Project Yui",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

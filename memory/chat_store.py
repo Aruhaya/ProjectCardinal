@@ -65,6 +65,17 @@ class ChatStore:
                     updated_at  TEXT    NOT NULL
                 )
             """)
+            self._conn.execute("""
+                CREATE TABLE IF NOT EXISTS session_summaries (
+                    session_id    TEXT PRIMARY KEY,
+                    started_at    TEXT NOT NULL,
+                    ended_at      TEXT NOT NULL,
+                    turn_count    INTEGER NOT NULL DEFAULT 0,
+                    summary       TEXT NOT NULL,
+                    open_threads  TEXT,
+                    last_topics   TEXT
+                )
+            """)
 
     # ── Messages API ────────────────────────────────────────────
 
@@ -136,6 +147,87 @@ class ChatStore:
             (pattern,),
         ).fetchall()
         return [_row_to_dict(r) for r in rows]
+
+    # ── Session Continuity API ───────────────────────────────────
+
+    def upsert_session_summary(
+        self,
+        session_id: str,
+        started_at: str,
+        ended_at: str,
+        turn_count: int,
+        summary: str,
+        open_threads: str = "",
+        last_topics: str = "",
+    ) -> None:
+        """Persist or update a finished session's continuity brief."""
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO session_summaries (
+                    session_id, started_at, ended_at, turn_count, summary, open_threads, last_topics
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    ended_at = excluded.ended_at,
+                    turn_count = excluded.turn_count,
+                    summary = excluded.summary,
+                    open_threads = excluded.open_threads,
+                    last_topics = excluded.last_topics
+                """,
+                (session_id, started_at, ended_at, int(turn_count), summary, open_threads, last_topics),
+            )
+
+    def get_recent_session_summaries(
+        self, exclude_session_id: str | None = None, limit: int = 3
+    ) -> List[Dict[str, Any]]:
+        """Return latest *limit* session summaries (excluding active session if given)."""
+        if exclude_session_id:
+            rows = self._conn.execute(
+                "SELECT * FROM session_summaries WHERE session_id != ? ORDER BY ended_at DESC LIMIT ?",
+                (exclude_session_id, limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM session_summaries ORDER BY ended_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [_row_to_dict(r) for r in rows]
+
+    def delete_session_summary(self, session_id: str) -> bool:
+        """Delete a stored rolling summary by session_id; return True if removed."""
+        with self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM session_summaries WHERE session_id = ?",
+                (session_id,),
+            )
+            return cur.rowcount > 0
+
+    def get_last_active_session(self) -> Optional[Dict[str, Any]]:
+        """Return the most recent session_id and its latest message timestamp."""
+        row = self._conn.execute(
+            "SELECT session_id, MAX(timestamp) AS last_timestamp, COUNT(*) AS message_count "
+            "FROM messages GROUP BY session_id ORDER BY last_timestamp DESC LIMIT 1"
+        ).fetchone()
+        return dict(row) if row else None
+
+    def get_latest_previous_session_messages(
+        self, exclude_session_id: str | None = None, max_messages: int = 8
+    ) -> tuple[str | None, List[Dict[str, Any]]]:
+        """Return (session_id, recent messages) from the most recent non-excluded session."""
+        if exclude_session_id:
+            row = self._conn.execute(
+                "SELECT session_id FROM messages WHERE session_id != ? ORDER BY id DESC LIMIT 1",
+                (exclude_session_id,),
+            ).fetchone()
+        else:
+            row = self._conn.execute(
+                "SELECT session_id FROM messages ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        if not row:
+            return None, []
+        prev_sid = str(row["session_id"])
+        msgs = self.get_session_messages(prev_sid, limit=max_messages)
+        return prev_sid, msgs
 
     # ── Lifecycle ───────────────────────────────────────────────
 

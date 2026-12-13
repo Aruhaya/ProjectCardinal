@@ -14,6 +14,7 @@ const STATE_COLORS: Record<
   listening: { primary: "#00d4ff", secondary: "#10b981", label: "LISTENING" },
   thinking: { primary: "#f59e0b", secondary: "#a855f7", label: "THINKING" },
   speaking: { primary: "#10b981", secondary: "#00d4ff", label: "SPEAKING" },
+  live: { primary: "#e879f9", secondary: "#00d4ff", label: "LIVE" },
 };
 
 export function Visualizer({ state, frequencyData }: VisualizerProps) {

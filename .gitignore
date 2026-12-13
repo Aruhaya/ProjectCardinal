@@ -1,19 +1,28 @@
 # Python
 __pycache__/
 *.py[cod]
+*.pyc
 *.egg-info/
 dist/
 build/
 .venv/
 venv/
+.pytest_cache/
 
-# Environment
+# Environment & Secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 
-# Runtime data
-logs/*.log
+# Runtime data, logs & personal diary
+logs/
+*.log
 data/
 *.db
+*.sqlite*
+yuidiary.txt
 
 # IDE
 .vscode/
@@ -23,6 +32,11 @@ data/
 Thumbs.db
 desktop.ini
 
-# Node (UI)
+# Node (UI & Electron)
+node_modules/
 ui/node_modules/
 ui/dist/
+desktop/node_modules/
+desktop/dist/
+ui/*.tsbuildinfo
+ui/tsconfig.app.tsbuildinfo

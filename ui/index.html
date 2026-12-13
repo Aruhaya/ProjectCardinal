@@ -2,7 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0d17" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Project Yui</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -10,12 +14,34 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Orbitron:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var path = window.location.pathname || "/";
+        var isOverlay =
+          path !== "/mobile" &&
+          !path.startsWith("/mobile/") &&
+          path !== "/remote" &&
+          path !== "/memory" &&
+          path !== "/routines";
+        if (isOverlay) {
+          document.documentElement.classList.add("electron-overlay");
+        }
+      })();
+    </script>
     <style>
       html, body, #root {
         margin: 0;
         padding: 0;
         height: 100%;
-        background: #0a0a0f;
+        background: #0b0d17;
+        background-color: #0b0d17;
+      }
+      html.electron-overlay,
+      html.electron-overlay body,
+      html.electron-overlay #root {
+        overflow: hidden !important;
+        background: transparent !important;
+        background-color: transparent !important;
       }
     </style>
   </head>

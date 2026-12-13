@@ -121,6 +121,15 @@ class MemoryRetriever:
         if facts:
             sections.append(f"[User Facts]\n{facts}")
 
+        if hasattr(self._vs, "get_pinned_memories"):
+            try:
+                pinned = self._vs.get_pinned_memories(limit=12)
+                if pinned:
+                    pinned_lines = "\n".join(f"• [{p['category']}] {p['text']}" for p in pinned)
+                    sections.append(f"[Pinned Long-Term Memories]\n{pinned_lines}")
+            except Exception:
+                logger.debug("Pinned memories retrieval skipped", exc_info=True)
+
         working = self.get_working_context(session_id)
         if working:
             sections.append(f"[Working Context – current session]\n{working}")

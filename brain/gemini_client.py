@@ -48,9 +48,15 @@ class GeminiClient:
         self.api_key = api_key if api_key is not None else settings.gemini_api_key
         self.model = model or settings.gemini_primary_model
         self.budget_tracker = budget_tracker
+        self.last_ok: bool | None = None
+        self.last_error: str | None = None
 
-        if self.api_key:
-            self._client = genai.Client(api_key=self.api_key)
+        if self.api_key and not self.api_key.startswith("your-"):
+            # Clear conflicting GOOGLE_API_KEY only if it would shadow GEMINI_API_KEY
+            self._client = genai.Client(
+                api_key=self.api_key,
+                http_options={"timeout": 10000},
+            )
         else:
             self._client = None
             logger.warning("GEMINI_API_KEY not set — Gemini cloud client disabled")
@@ -82,36 +88,47 @@ class GeminiClient:
         -------
         GeminiResponse with text, tool_calls, usage and interaction_id.
         """
+        import asyncio
+        settings = get_settings()
         target_model = model or self.model
+        if self._client is None:
+            raise RuntimeError("GEMINI_API_KEY not configured")
 
         # Build the input text from the latest user message
         user_input = self._extract_user_input(messages)
 
-        try:
-            kwargs: dict[str, Any] = {
-                "model": target_model,
-                "input": user_input,
-            }
-            if system_prompt:
-                kwargs["system_instruction"] = system_prompt
-            if tools:
-                kwargs["tools"] = tools
+        candidates = [target_model]
+        if target_model != settings.gemini_lite_model:
+            candidates.append(settings.gemini_lite_model)
 
-            interaction = self._client.interactions.create(**kwargs)
+        last_exc: Exception | None = None
+        for candidate in candidates:
+            try:
+                kwargs: dict[str, Any] = {
+                    "model": candidate,
+                    "input": user_input,
+                    "generation_config": {"thinking_level": "low"},
+                }
+                if system_prompt:
+                    kwargs["system_instruction"] = system_prompt
+                if tools:
+                    kwargs["tools"] = tools
 
-            # Parse response
-            response = self._parse_interaction(interaction)
+                interaction = await asyncio.to_thread(
+                    self._client.interactions.create, **kwargs
+                )
+                response = self._parse_interaction(interaction)
+                self._track_usage(candidate, response.usage)
+                self.last_ok = True
+                self.last_error = None
+                return response
+            except Exception as exc:
+                last_exc = exc
+                self.last_ok = False
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                logger.warning("Gemini chat failed (model=%s): %s", candidate, exc)
 
-            # Record usage
-            self._track_usage(target_model, response.usage)
-
-            return response
-
-        except Exception as exc:
-            logger.error("Gemini chat failed (model=%s): %s", target_model, exc)
-            return GeminiResponse(
-                text=f"I'm having trouble reaching the cloud. Error: {exc}"
-            )
+        raise RuntimeError(f"Gemini cloud unavailable: {last_exc}")
 
     # ── Tool-call loop ──────────────────────────────────
 
@@ -134,55 +151,83 @@ class GeminiClient:
         max_rounds:
             Safety limit on function-call round-trips.
         """
+        import asyncio
+        import json
+        settings = get_settings()
+        if self._client is None:
+            raise RuntimeError("GEMINI_API_KEY not configured")
+
         target_model = model or self.model
         user_input = self._extract_user_input(messages)
+        candidates = [target_model]
+        if target_model != settings.gemini_lite_model:
+            candidates.append(settings.gemini_lite_model)
 
-        kwargs: dict[str, Any] = {
-            "model": target_model,
-            "input": user_input,
-        }
-        if system_prompt:
-            kwargs["system_instruction"] = system_prompt
-        if tools:
-            kwargs["tools"] = tools
+        last_exc: Exception | None = None
+        for candidate in candidates:
+            try:
+                kwargs: dict[str, Any] = {
+                    "model": candidate,
+                    "input": user_input,
+                    "generation_config": {"thinking_level": "low"},
+                }
+                if system_prompt:
+                    kwargs["system_instruction"] = system_prompt
+                if tools:
+                    kwargs["tools"] = tools
 
-        try:
-            interaction = self._client.interactions.create(**kwargs)
-            response = self._parse_interaction(interaction)
-            self._track_usage(target_model, response.usage)
-
-            rounds = 0
-            while response.tool_calls and rounds < max_rounds:
-                rounds += 1
-                # Execute each tool call
-                function_results = []
-                for tc in response.tool_calls:
-                    result = await tool_executor(tc["name"], tc["arguments"])
-                    function_results.append(
-                        {
-                            "type": "function_result",
-                            "id": tc["id"],
-                            "name": tc["name"],
-                            "result": result,
-                        }
-                    )
-
-                # Send results back
-                interaction = self._client.interactions.create(
-                    model=target_model,
-                    input=function_results,
-                    previous_interaction_id=response.interaction_id,
+                interaction = await asyncio.to_thread(
+                    self._client.interactions.create, **kwargs
                 )
                 response = self._parse_interaction(interaction)
-                self._track_usage(target_model, response.usage)
+                self._track_usage(candidate, response.usage)
 
-            return response
+                rounds = 0
+                while response.tool_calls and rounds < max_rounds:
+                    rounds += 1
+                    function_results = []
+                    for tc in response.tool_calls:
+                        result = await tool_executor(tc["name"], tc["arguments"])
+                        res_str = (
+                            result if isinstance(result, str) else json.dumps(result, default=str)
+                        )
+                        function_results.append(
+                            {
+                                "type": "function_result",
+                                "call_id": tc["id"],
+                                "name": tc["name"],
+                                "result": res_str,
+                            }
+                        )
 
-        except Exception as exc:
-            logger.error("Gemini tool loop failed: %s", exc)
-            return GeminiResponse(
-                text=f"Tool processing error: {exc}"
-            )
+                    followup_kwargs: dict[str, Any] = {
+                        "model": candidate,
+                        "input": function_results,
+                        "previous_interaction_id": response.interaction_id,
+                        "generation_config": {"thinking_level": "low"},
+                    }
+                    if system_prompt:
+                        followup_kwargs["system_instruction"] = system_prompt
+                    if tools:
+                        followup_kwargs["tools"] = tools
+
+                    interaction = await asyncio.to_thread(
+                        self._client.interactions.create, **followup_kwargs
+                    )
+                    response = self._parse_interaction(interaction)
+                    self._track_usage(candidate, response.usage)
+
+                self.last_ok = True
+                self.last_error = None
+                return response
+
+            except Exception as exc:
+                last_exc = exc
+                self.last_ok = False
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                logger.warning("Gemini tool loop failed (model=%s): %s", candidate, exc)
+
+        raise RuntimeError(f"Gemini tool loop unavailable: {last_exc}")
 
     # ── Streaming ───────────────────────────────────────
 

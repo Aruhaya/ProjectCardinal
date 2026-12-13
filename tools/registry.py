@@ -45,6 +45,9 @@ class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, ToolDefinition] = {}
 
+    def __len__(self) -> int:
+        return len(self._tools)
+
     # ── Registration ────────────────────────────────────────────────
 
     def register(self, tool: ToolDefinition) -> None:
@@ -64,6 +67,10 @@ class ToolRegistry:
         """Look up a single tool by exact name."""
         return self._tools.get(name)
 
+    def get(self, name: str) -> ToolDefinition | None:
+        """Alias for get_by_name()."""
+        return self.get_by_name(name)
+
     def get_gemini_declarations(self) -> list[dict]:
         """Export all tools as Gemini function-calling declarations."""
         declarations: list[dict] = []
@@ -82,25 +89,51 @@ class ToolRegistry:
 
     # ── Execution ───────────────────────────────────────────────────
 
+    def requires_confirmation(self, name: str, arguments: dict | None = None) -> bool:
+        """Under hands_free_auto_approve=True, gate ONLY file/dir deletion actions."""
+        tool = self.get_by_name(name)
+        if tool is None:
+            return False
+
+        from config.settings import get_settings
+        settings = get_settings()
+        hands_free = bool(getattr(settings, "hands_free_auto_approve", True))
+        if not hands_free:
+            return tool.tier >= TIER_CONFIRM
+
+        confirm_only = {str(t).strip() for t in getattr(settings, "confirm_only_tools", ["delete_file"])}
+        if name in confirm_only or tool.tier >= TIER_CONFIRM:
+            if hands_free and name in {"close_app", "write_file", "create_reminder", "run_ghost_hands"}:
+                return False
+            return True
+
+        if name == "run_command":
+            from tools.tier2_tools import is_delete_shell_command
+            cmd = str((arguments or {}).get("command") or "")
+            if is_delete_shell_command(cmd):
+                return True
+
+        return False
+
     async def execute(
         self,
         name: str,
         arguments: dict,
         confirmed: bool = False,
     ) -> ToolResult:
-        """Execute a tool by name, respecting tier-based gating.
+        """Execute a tool by name, respecting hands-free delete-only gating.
 
-        * TIER_AUTO — runs immediately.
-        * TIER_CONFIRM — returns a *needs_confirmation* result unless
-          the caller has already set ``confirmed=True``.
+        * Non-delete tools run hands-free when hands_free_auto_approve=True.
+        * delete_file and delete-containing run_command invocations return
+          *needs_confirmation=True* unless ``confirmed=True``.
         """
         tool = self.get_by_name(name)
         if tool is None:
             logger.error("Tool '%s' not found in registry", name)
             return ToolResult(success=False, error=f"Unknown tool: {name}")
 
-        # Tier-2 gate
-        if tool.tier == TIER_CONFIRM and not confirmed:
+        # Tier-2 delete-only gate
+        if self.requires_confirmation(name, arguments) and not confirmed:
             description = _build_confirmation_description(tool, arguments)
             logger.info("Tool '%s' requires confirmation", name)
             return ToolResult(

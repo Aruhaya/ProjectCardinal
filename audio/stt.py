@@ -44,11 +44,26 @@ def _get_model():
             settings.yui_stt_device,
             settings.yui_stt_compute,
         )
-        _model = WhisperModel(
-            settings.yui_stt_model,
-            device=settings.yui_stt_device,
-            compute_type=settings.yui_stt_compute,
-        )
+        try:
+            _model = WhisperModel(
+                settings.yui_stt_model,
+                device=settings.yui_stt_device,
+                compute_type=settings.yui_stt_compute,
+            )
+        except Exception as exc:
+            if settings.yui_stt_device != "cpu":
+                logger.warning(
+                    "faster-whisper failed on device=%s (%s); falling back to cpu/int8",
+                    settings.yui_stt_device,
+                    exc,
+                )
+                _model = WhisperModel(
+                    settings.yui_stt_model,
+                    device="cpu",
+                    compute_type="int8",
+                )
+            else:
+                raise
         logger.info("faster-whisper model loaded")
         return _model
 
@@ -63,11 +78,11 @@ class VADEndpointer:
     buffered audio is returned by `get_utterance()`.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, silence_threshold_ms: int = 1500) -> None:
         self._vad = webrtcvad.Vad(2)  # aggressiveness 0-3
         self._frame_bytes = int(SAMPLE_RATE * VAD_FRAME_MS / 1000) * 2  # int16 bytes
         self._frame_samples = int(SAMPLE_RATE * VAD_FRAME_MS / 1000)
-        self._silence_frames_needed = int(SILENCE_THRESHOLD_MS / VAD_FRAME_MS)
+        self._silence_frames_needed = max(1, int(silence_threshold_ms / VAD_FRAME_MS))
 
         self._buffer: list[np.ndarray] = []
         self._raw_buf = np.array([], dtype=np.float32)
@@ -95,11 +110,12 @@ class VADEndpointer:
             chunk = self._raw_buf[: self._frame_samples]
             self._raw_buf = self._raw_buf[self._frame_samples:]
 
-            # Convert to int16 for webrtcvad
-            pcm_int16 = (chunk * 32767).clip(-32768, 32767).astype(np.int16)
+            # Convert to int16 for webrtcvad with safe [-1.0, 1.0] clipping
+            rms = float(np.sqrt(np.mean(chunk * chunk))) if len(chunk) > 0 else 0.0
+            pcm_int16 = (np.clip(chunk, -1.0, 1.0) * 32767.0).astype(np.int16)
             raw_bytes = pcm_int16.tobytes()
 
-            is_speech = self._vad.is_speech(raw_bytes, SAMPLE_RATE)
+            is_speech = (rms >= 0.004) and bool(self._vad.is_speech(raw_bytes, SAMPLE_RATE))
 
             if is_speech:
                 self._speech_started = True
@@ -115,6 +131,15 @@ class VADEndpointer:
                     self.reset()
                     break  # return one utterance at a time
 
+        return result
+
+    def flush(self) -> Optional[np.ndarray]:
+        """Force-return any accumulated speech buffer (used on manual mic_stop)."""
+        if not self._buffer:
+            self.reset()
+            return None
+        result = np.concatenate(self._buffer)
+        self.reset()
         return result
 
     @property

@@ -80,7 +80,34 @@ async def test_intent_router_local_vs_cloud(tmp_path):
     complex_req = await router.route(
         "take a screenshot and analyze the error in my code", {"has_vision": True}
     )
-    assert complex_req.target.value == "cloud"
+    assert complex_req.target.value == "local"  # no valid API key -> local fallback
+    assert ollama.num_ctx == 8192
+
+
+@pytest.mark.asyncio
+async def test_ollama_strips_tools_when_unsupported(tmp_path):
+    from unittest.mock import AsyncMock
+    from brain.ollama_client import load_model_capabilities
+
+    caps_file = tmp_path / "caps.json"
+    caps_file.write_text(
+        json.dumps({"models": [{"name": "no-tools-model", "supports_tools": False, "generation_ok": True}]}),
+        encoding="utf-8",
+    )
+    loaded = load_model_capabilities(caps_file)
+    assert loaded["no-tools-model"]["supports_tools"] is False
+
+    client = OllamaClient(model="no-tools-model")
+    client._client = AsyncMock()
+    client._client.chat = AsyncMock(return_value={"message": {"content": "hi"}})
+    # Patch supports_tools to False explicitly
+    client.supports_tools = lambda m=None: False
+
+    reply = await client.chat([{"role": "user", "content": "hi"}], tools=[{"type": "function"}])
+    assert reply == "hi"
+    call_kwargs = client._client.chat.call_args.kwargs
+    assert "tools" not in call_kwargs
+    assert call_kwargs["options"]["num_ctx"] == 8192
 
 
 @pytest.mark.asyncio

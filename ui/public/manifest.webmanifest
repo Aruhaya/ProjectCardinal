@@ -1,0 +1,11 @@
+{
+  "name": "Project Yui",
+  "short_name": "Yui",
+  "description": "Local-first AI companion & PC remote",
+  "start_url": "/mobile",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0d17",
+  "theme_color": "#0b0d17",
+  "orientation": "portrait-primary"
+}
